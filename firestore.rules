@@ -11,7 +11,7 @@ service cloud.firestore {
         || (d.status == 'OLD' && d.year < 2027 && id.matches('OLD-.*'));
     }
     match /users/{u} { allow read: if request.auth != null && request.auth.uid == u; }
-    match /members/{id} { allow read: if member(); allow create, update: if admin(); }
+    match /members/{id} { allow read: if member(); allow create, update, delete: if admin(); }
     match /cases/{id} { allow read: if member(); allow create, update: if admin(); }
     match /settings/{id} { allow read: if member(); allow create, update: if admin(); }
     match /payouts/{id} { allow read: if member(); allow create: if admin() && id.matches('[A-Z][A-Z0-9]{9}') && request.resource.data.amount > 0; }

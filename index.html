@@ -40,7 +40,7 @@ tr:hover td{background:#f3f1ff}.ok{color:#12663a}td.owe{background:#fde7e5;color
 <p>CSV and Excel statements are matched automatically. For a PDF, upload it, then paste its text below.</p>
 <textarea id="paste" rows="4" style="width:100%"></textarea><button id="match">Match pasted text</button></section>
 <section><h2>Money out</h2><form id="outForm"><select name="code" id="oCode"></select><input name="amount" type="number" min="1" placeholder="Amount" required><input name="date" type="date" required><input name="ref" placeholder="M-Pesa code" pattern="[A-Za-z][A-Za-z0-9]{9}" required><input name="to" placeholder="Received by" required><input name="approved" placeholder="Approved by" required><button>Save payout</button></form><div class="scroll" id="events"></div></section>
-<section><h2>Members</h2><select id="person"></select><form id="memForm"><input name="name" placeholder="Name" required><input name="phone" placeholder="Phone" required><input name="fellowship" placeholder="Fellowship" required><label>Joined <input name="joined" type="date"></label><label>Left <input name="left" type="date"></label><button>Save member</button></form><button id="wa">WhatsApp reminder</button><button id="statement">Statement</button><button id="eligible">Check benefit</button></section>
+<section><h2>Members</h2><select id="person"></select><form id="memForm"><input name="name" placeholder="Name" required><input name="phone" placeholder="Phone" required><input name="fellowship" placeholder="Fellowship" required><label>Joined <input name="joined" type="date"></label><label>Left <input name="left" type="date"></label><button>Save member</button></form><button id="remove">Remove member</button><button id="wa">WhatsApp reminder</button><button id="statement">Statement</button><button id="eligible">Check benefit</button></section>
 <section><h2>Cancel a payment</h2><select id="recent" style="max-width:100%"></select><button id="cancel">Cancel it</button></section>
 <section><h2>Reports and settings</h2><button id="report">Meeting report</button><button id="monthly">Monthly reconciliation</button><button id="backup">Backup</button><button id="publish">Publish leader views</button><br><label>Opening balance <input id="opening" type="number"></label><label>Minimum months to qualify <input id="minMonths" type="number"></label><label>Maximum arrears <input id="maxArrears" type="number"></label></section>
 <section><h2>Change history</h2><div class="scroll" id="history"></div></section>
@@ -52,7 +52,7 @@ tr:hover td{background:#f3f1ff}.ok{color:#12663a}td.owe{background:#fde7e5;color
 import {firebaseConfig} from "./config.js";
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {getFirestore,collection,doc,getDoc,getDocs,setDoc,updateDoc,query,where,orderBy,Bytes,serverTimestamp,limit} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {getFirestore,collection,doc,getDoc,getDocs,setDoc,updateDoc,query,where,orderBy,Bytes,serverTimestamp,limit,deleteDoc} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 const fb=initializeApp(firebaseConfig);
 const auth=getAuth(fb),db=getFirestore(fb),$=id=>document.getElementById(id);
 let members=[],cases=[],pays=[],pledges=[],deps=[],required=500,admin=false;
@@ -232,6 +232,13 @@ $('memForm').onsubmit=run(async()=>{const f=form('memForm'),p=phone(f.phone),id=
  await log('member',f.name);say('Member saved')});
 function info(){const m=members.find(m=>m.id==$('person').value);if(!m)throw Error('Choose a member first');
  const x=rows('').find(x=>x.m.id==m.id),due=cases.filter(c=>c.amount>0);return {m,x,due}}
+$('remove').onclick=run(async()=>{const m=members.find(m=>m.id==$('person').value);if(!m)throw Error('Choose a member first');
+ const used=(await all('payments',where('phone','==',m.id))).length,dep=balance(m,deps);
+ if(used||dep>0){if(!confirm(m.name+' has records or a deposit (balance KES '+dep+'). Mark as left today and keep the history?'))return;
+  await updateDoc(doc(db,'members',m.id),{left:day(new Date())});await log('member left',m.name);say(m.name+' marked as left. Settle any deposit.')}
+ else{if(!confirm('Delete '+m.name+' permanently?'))return;
+  await deleteDoc(doc(db,'members',m.id));await log('member deleted',m.name);say(m.name+' deleted')}
+ $('memForm').reset();$('person').value=''});
 $('wa').onclick=run(async()=>{const {m,x}=info();
  open(`https://wa.me/254${(m.contact||m.id).slice(1)}?text=`+encodeURIComponent(`Hello ${m.name}. Your ${$('year').value} welfare arrears are KES ${x.owed}. Unpaid deposit is KES ${x.short}. Thank you.`))});
 $('statement').onclick=run(async()=>{const {m,x,due}=info();
