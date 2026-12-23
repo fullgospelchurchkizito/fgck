@@ -14,13 +14,17 @@ service cloud.firestore {
     match /members/{id} { allow read: if member(); allow create, update: if admin(); }
     match /cases/{id} { allow read: if member(); allow create, update: if admin(); }
     match /settings/{id} { allow read: if member(); allow create, update: if admin(); }
+    match /payouts/{id} { allow read: if member(); allow create: if admin() && id.matches('[A-Z][A-Z0-9]{9}') && request.resource.data.amount > 0; }
+    match /log/{id} { allow read: if admin(); allow create: if admin() && request.resource.data.who == request.auth.token.email; }
+    match /leader/{f} { allow write: if admin(); allow read: if admin() || (request.auth != null && role() == 'leader'
+      && get(/databases/$(db)/documents/users/$(request.auth.uid)).data.fellowship == f); }
     match /pledges/{id} { allow read: if member(); allow create, update: if admin(); }
     match /payments/{id} {
       allow read: if member();
       allow create: if admin() && codeOk(id, request.resource.data);
       // no overwrites: only verify or void, unless the record is already void
       allow update: if admin() && ((resource.data.get('void', false) == true && codeOk(id, request.resource.data)) ||
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verified','void']));
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verified','void','reason']));
     }
     match /evidence/{id} {
       allow read: if member(); allow create: if admin();
