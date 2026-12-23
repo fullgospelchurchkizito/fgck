@@ -12,6 +12,7 @@ service cloud.firestore {
     match /users/{u} { allow read: if request.auth != null && request.auth.uid == u; }
     match /members/{id} { allow read: if member(); allow create, update: if admin(); }
     match /cases/{id} { allow read: if member(); allow create, update: if admin(); }
+    match /pledges/{id} { allow read: if member(); allow create, update: if admin(); }
     match /payments/{id} {
       allow read: if member();
       allow create: if admin() && codeOk(id, request.resource.data);
