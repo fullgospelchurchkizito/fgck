@@ -1,0 +1,170 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FGC Mwihoko Kizito Welfare</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><meta name="theme-color" content="#1b1464">
+<style>
+#install{position:fixed;top:12px;right:12px;z-index:5}
+
+:root{--ink:#1b1464;--gold:#e0a526;--pink:#d63fd0}
+*{box-sizing:border-box}body{margin:0;background:#eef0fb;color:var(--ink);font:15px system-ui,sans-serif}
+[hidden]{display:none!important}
+input,select,button,textarea{font:inherit;padding:9px 16px;margin:4px;border:1px solid #c3c6ea;border-radius:24px}
+textarea{border-radius:12px}:focus-visible{outline:3px solid var(--gold)}
+button{background:linear-gradient(90deg,#4b2fd1,var(--pink));color:#fff;border:0;cursor:pointer;font-weight:600}
+.hero{min-height:100vh;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:56px;padding:24px;color:#fff;
+background:repeating-linear-gradient(35deg,transparent 0 70px,#ffffff0d 70px 96px),radial-gradient(circle at 0 0,#35c6d0,transparent 45%),linear-gradient(135deg,#2a2a8f,#1b0f5c)}
+.hero img{width:min(380px,80vw);filter:drop-shadow(0 24px 30px #0007)}
+#login{display:flex;flex-direction:column;width:min(340px,100%)}#login input{background:#ffffff12;color:#fff;border-color:#fff9}#login input::placeholder{color:#dde}
+h1{font:700 30px Georgia,serif;margin:0 4px}#login p{margin:6px 4px 16px;color:#cfd2ff}
+header{display:flex;gap:12px;align-items:center;padding:10px 16px;background:linear-gradient(90deg,#1b1464,#4b2fd1);color:#fff;border-bottom:4px solid var(--gold);font:700 19px Georgia,serif}
+header img{width:64px}
+body:has(#app:not([hidden])) .hero,body:has(#app[hidden]) header{display:none}
+main section{background:#fff;margin:16px;padding:16px;border-radius:14px;border-top:3px solid var(--gold)}
+h2{font:700 18px Georgia,serif;margin-top:0}#totals{font:700 20px Georgia,serif}
+.scroll{overflow:auto;max-height:70vh}table{border-collapse:collapse;white-space:nowrap}
+td,th{padding:8px 12px;text-align:left;border-bottom:1px solid #e2e4f5}th{position:sticky;top:0;background:var(--ink);color:#fff}
+tr:hover td{background:#f3f1ff}.ok{color:#12663a}td.owe{background:#fde7e5;color:#a51d16;font-weight:700}
+#msg{position:fixed;bottom:12px;left:12px;right:12px;background:#fff;color:var(--ink);border-left:5px solid var(--gold);padding:12px;border-radius:8px;box-shadow:0 4px 20px #0004;max-height:30vh;overflow:auto}#msg:empty{display:none}
+</style>
+<header><img src="logo.svg" alt="">Fellowship welfare register</header>
+<button id="install" type="button">Install app</button><main>
+<div class="hero"><img src="logo.svg" alt="Full Gospel Churches of Kenya, Mwihoko Kizito"><form id="login"><h1>Welfare register</h1><p>Sign in to view fellowship records</p><input id="email" type="email" placeholder="Email" required><input id="pw" type="password" placeholder="Password" required><button>Sign in</button></form></div>
+<div id="app" hidden>
+<section>Year <select id="year"></select> Fellowship <select id="group"></select> <button id="export">Export to Excel</button> <button id="out">Sign out</button>
+<p id="totals"></p><div class="scroll"><table id="register"></table></div>
+<p>A number means paid. ✔ means the code appears on a statement. Red means not paid.</p></section>
+<div class="admin">
+<section><h2>Upload Excel</h2><button id="template">Download template</button><input id="excel" type="file" accept=".xlsx"></section>
+<section><h2>Add a welfare case</h2><form id="caseForm"><input name="code" placeholder="Code, e.g. C001" pattern="[A-Za-z0-9]+" required><input name="who" placeholder="Beneficiary" required><input name="date" type="date" required><input name="amount" type="number" min="1" placeholder="Amount per member" required><button>Save case</button></form></section>
+<section><h2>Record a payment</h2><form id="payForm"><select name="phone" id="mSel"></select><select name="code" id="cSel"></select><select name="status"><option>PAID</option><option>SKIP</option><option>FINE</option><option>OLD</option></select><input name="amount" type="number" min="0" placeholder="Amount"><input name="ref" placeholder="M-Pesa code (required)" maxlength="12"><button>Save payment</button></form></section>
+<section><h2>Statements (evidence)</h2><input id="evidence" type="file" accept=".pdf,.csv,.xlsx,.jpg,.jpeg,.png">
+<p>CSV and Excel statements are matched automatically. For a PDF, upload it, then paste its text below.</p>
+<textarea id="paste" rows="4" style="width:100%"></textarea><button id="match">Match pasted text</button></section>
+</div>
+<section><h2>Uploaded statements</h2><ul id="files"></ul></section>
+</div><p id="msg" role="status"></p></main>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script type="module">
+import {firebaseConfig} from "./config.js";
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,doc,getDoc,getDocs,setDoc,updateDoc,query,where,orderBy,Bytes,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+const fb=initializeApp(firebaseConfig);
+const auth=getAuth(fb),db=getFirestore(fb),$=id=>document.getElementById(id);
+let members=[],cases=[],pays=[],admin=false;
+const say=t=>$('msg').textContent=t;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const phone=p=>{let d=String(p??'').replace(/\D/g,'').replace(/^254/,'0');if(d.length==9)d='0'+d;return /^0\d{9}$/.test(d)?d:null};
+const day=v=>v instanceof Date?new Date(v-v.getTimezoneOffset()*6e4+432e5).toISOString().slice(0,10):String(v??'').trim();
+const isDay=d=>/^\d{4}-\d\d-\d\d$/.test(d);
+const all=async(n,...q)=>(await getDocs(query(collection(db,n),...q))).docs.map(d=>({id:d.id,...d.data()}));
+
+$('login').onsubmit=e=>{e.preventDefault();signInWithEmailAndPassword(auth,$('email').value,$('pw').value).catch(x=>say(x.message))};
+$('out').onclick=()=>signOut(auth).then(()=>location.reload());
+onAuthStateChanged(auth,async u=>{if(!u)return;
+ const r=(await getDoc(doc(db,'users',u.uid))).data()?.role;
+ if(!r)return say('No access. Ask the administrator to add your role.');
+ admin=r=='admin';$('login').hidden=true;$('app').hidden=false;
+ document.querySelector('.admin').hidden=!admin;
+ const now=new Date().getFullYear();
+ $('year').innerHTML=Array.from({length:now-2019},(_,i)=>`<option>${now-i}</option>`).join('');
+ load()});
+
+async function load(){
+ const y=+$('year').value;
+ [members,cases,pays]=await Promise.all([all('members'),all('cases',where('year','==',y)),all('payments',where('year','==',y))]);
+ members.sort((a,b)=>a.name.localeCompare(b.name));cases.sort((a,b)=>a.date.localeCompare(b.date));
+ const g=$('group').value;
+ $('group').innerHTML='<option value="">All</option>'+[...new Set(members.map(m=>m.fellowship))].sort().map(f=>`<option>${esc(f)}</option>`).join('');
+ $('group').value=g;
+ $('mSel').innerHTML=members.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join('');
+ $('cSel').innerHTML=cases.map(c=>`<option value="${esc(c.code)}">${esc(c.code+' '+c.who)}</option>`).join('');
+ render();
+ $('files').innerHTML='';
+ for(const f of await all('evidence',orderBy('at','desc'))){
+  const li=document.createElement('li'),b=document.createElement('button');
+  b.textContent='Download';b.onclick=()=>download(f);li.append(f.name+' ',b);$('files').append(li)}
+}
+function rows(){
+ return members.filter(m=>!$('group').value||m.fellowship==$('group').value).map(m=>{
+  let paid=0,owed=0;
+  const cells=cases.map(c=>{
+   const p=pays.filter(x=>!x.void&&x.phone==m.id&&x.code==c.code);
+   if(p.some(x=>x.status=='SKIP'))return 'SKIP';
+   const got=p.filter(x=>x.status=='PAID'||x.status=='OLD').reduce((s,x)=>s+x.amount,0);
+   const fine=p.filter(x=>x.status=='FINE').reduce((s,x)=>s+x.amount,0);
+   paid+=got;
+   if(m.joined&&c.date<m.joined&&!got)return '-';
+   owed+=Math.max(0,c.amount-got);
+   const v=p.some(x=>x.verified)?' ✔':'';
+   return (got?got+v+' '+p.filter(x=>x.status!='FINE').map(x=>x.status=='OLD'?'BOOK':x.id).join(', '):'OWES')+(fine?' (fine '+fine+')':'')});
+  return {m,cells,paid,owed}})}
+function render(){
+ const r=rows();
+ $('register').innerHTML='<tr><th>Name</th><th>Fellowship</th>'+cases.map(c=>`<th>${esc(c.who)}<br>${c.date}</th>`).join('')+'<th>Paid</th><th>Owes</th></tr>'+
+  r.map(x=>`<tr><td>${esc(x.m.name)}</td><td>${esc(x.m.fellowship)}</td>`+x.cells.map(c=>`<td class="${c.startsWith('OWES')?'owe':'ok'}">${c}</td>`).join('')+`<td>${x.paid}</td><td>${x.owed}</td></tr>`).join('');
+ $('totals').textContent=`${r.length} members. Collected KES ${r.reduce((s,x)=>s+x.paid,0)}. Outstanding KES ${r.reduce((s,x)=>s+x.owed,0)}.`}
+$('year').onchange=load;$('group').onchange=render;
+
+function book(sheets,name){const wb=XLSX.utils.book_new();for(const [n,a] of sheets)XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(a),n);XLSX.writeFile(wb,name)}
+$('export').onclick=()=>book([['Register',[['Name','Phone','Fellowship',...cases.map(c=>c.who+' '+c.date),'Paid','Owes'],...rows().map(x=>[x.m.name,x.m.id,x.m.fellowship,...x.cells,x.paid,x.owed])]]],`welfare-${$('year').value}.xlsx`);
+$('template').onclick=()=>book([['Members',[['Name','Phone','Fellowship','Deposit','Joined']]],['Cases',[['Code','Beneficiary','Date','Amount']]],['Payments',[['Year','Phone','Code','Status','Amount','Ref','DatePaid']]]],'welfare-template.xlsx');
+
+const saveMember=r=>{const p=phone(r.Phone);if(!p||!r.Name||!r.Fellowship)throw Error('needs Name, valid Phone and Fellowship');
+ const j=day(r.Joined);if(j&&!isDay(j))throw Error('Joined must be YYYY-MM-DD');
+ return setDoc(doc(db,'members',p),{name:String(r.Name).trim().toUpperCase(),fellowship:String(r.Fellowship).trim().toUpperCase(),deposit:+r.Deposit||0,joined:j})};
+const saveCase=c=>{const d=day(c.date),code=String(c.code).trim().toUpperCase();
+ if(!/^[A-Z0-9]+$/.test(code)||!c.who||!isDay(d)||!(+c.amount>0))throw Error('bad case row');
+ const year=+d.slice(0,4);return setDoc(doc(db,'cases',year+'-'+code),{year,code,who:String(c.who),date:d,amount:+c.amount})};
+async function savePay(x){
+ const p=phone(x.phone),code=String(x.code??'').trim().toUpperCase(),year=+x.year,status=String(x.status||'PAID').toUpperCase(),amount=status=='SKIP'?0:+x.amount;
+ if(!p||!(await getDoc(doc(db,'members',p))).exists())throw Error('unknown member phone');
+ if(!(await getDoc(doc(db,'cases',year+'-'+code))).exists())throw Error('unknown case');
+ if(!['PAID','SKIP','FINE','OLD'].includes(status)||(status!='SKIP'&&!(amount>0)))throw Error('bad status or amount');
+ let ref=String(x.ref??'').trim().toUpperCase();
+ if(status=='SKIP'||status=='OLD')ref=[status,year,code,p].join('-');
+ else if(!/^[A-Z][A-Z0-9]{9}(_[0-9])?$/.test(ref))throw Error('enter the 10-character M-Pesa code');
+ if(status=='OLD'&&year>2026)throw Error('OLD is only for book records up to 2026');
+ await setDoc(doc(db,'payments',ref),{phone:p,code,year,status,amount,datePaid:day(x.datePaid),by:auth.currentUser.uid})
+  .catch(e=>{throw Error(e.code=='permission-denied'?'code '+ref+' already used':e.message)})}
+$('caseForm').onsubmit=async e=>{e.preventDefault();try{await saveCase(Object.fromEntries(new FormData(e.target)));say('Case saved');e.target.reset();load()}catch(x){say(x.message)}};
+$('payForm').onsubmit=async e=>{e.preventDefault();try{const f=Object.fromEntries(new FormData(e.target));await savePay({...f,year:$('year').value,datePaid:new Date()});say('Payment saved');e.target.reset();load()}catch(x){say(x.message)}};
+$('excel').onchange=async e=>{
+ const wb=XLSX.read(await e.target.files[0].arrayBuffer(),{cellDates:true}),errors=[];let ok=0;
+ const jobs=[['Members',saveMember],['Cases',r=>saveCase({code:r.Code,who:r.Beneficiary,date:r.Date,amount:r.Amount})],
+  ['Payments',r=>savePay({year:r.Year,phone:r.Phone,code:r.Code,status:r.Status,amount:r.Amount,ref:r.Ref,datePaid:r.DatePaid})]];
+ for(const [name,fn] of jobs){const list=XLSX.utils.sheet_to_json(wb.Sheets[name]||{});
+  for(let i=0;i<list.length;i++){say(`Importing ${name} ${i+1}/${list.length}`);try{await fn(list[i]);ok++}catch(x){errors.push(`${name} row ${i+2}: ${x.message}`)}}}
+ e.target.value='';await load();say(`${ok} rows saved. ${errors.length} rejected. ${errors.join('; ')}`)};
+
+// A payment is matched only when its code AND amount are on the same statement line
+async function reconcile(text){
+ const all_=await all('payments'),groups={};let n=0;
+ for(const p of all_)if(!p.void&&p.status!='SKIP'&&!/^OLD-/.test(p.id))(groups[p.id.split('_')[0]]??=[]).push(p);
+ const lines=text.toUpperCase().split('\n');
+ for(const [ref,list] of Object.entries(groups)){
+  const total=list.reduce((s,p)=>s+p.amount,0);
+  const hit=lines.some(l=>l.split(/[^A-Z0-9]+/).includes(ref)&&(l.match(/\d[\d,]*(\.\d+)?/g)||[]).some(v=>+v.replace(/,/g,'')==total));
+  if(hit)for(const p of list)if(!p.verified){await updateDoc(doc(db,'payments',p.id),{verified:true});n++}}
+ await load();say(n+' payments newly matched')}
+$('match').onclick=()=>reconcile($('paste').value).catch(x=>say(x.message));
+$('evidence').onchange=async e=>{try{
+ const f=e.target.files[0];if(f.size>5e6)throw Error('File is over 5 MB');
+ const buf=await f.arrayBuffer(),ref=doc(collection(db,'evidence')),size=7e5,parts=Math.ceil(buf.byteLength/size);
+ const sha=[...new Uint8Array(await crypto.subtle.digest('SHA-256',buf))].map(b=>b.toString(16).padStart(2,'0')).join('');
+ for(let i=0;i<parts;i++)await setDoc(doc(ref,'chunks',String(i)),{data:Bytes.fromUint8Array(new Uint8Array(buf.slice(i*size,(i+1)*size)))});
+ await setDoc(ref,{name:f.name,type:f.type,parts,sha,by:auth.currentUser.uid,at:serverTimestamp()});
+ e.target.value='';
+ if(/\.(csv|xlsx)$/i.test(f.name)){const wb=XLSX.read(buf);await reconcile(wb.SheetNames.map(n=>XLSX.utils.sheet_to_csv(wb.Sheets[n],{FS:'\t'})).join('\n'))}
+ else{await load();say('Statement saved')}
+}catch(x){say(x.message)}};
+async function download(f){
+ const parts=[];for(let i=0;i<f.parts;i++)parts.push((await getDoc(doc(db,'evidence',f.id,'chunks',String(i)))).data().data.toUint8Array());
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(parts,{type:f.type}));a.download=f.name;a.click()}
+</script><script>
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+const btn=document.getElementById('install');let ask;
+if(matchMedia('(display-mode: standalone)').matches)btn.hidden=true;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e});
+addEventListener('appinstalled',()=>btn.hidden=true);
+btn.onclick=()=>{if(ask){ask.prompt();ask=null}else document.getElementById('msg').textContent='iPhone or iPad: tap Share, then Add to Home Screen. Mac Safari: File, then Add to Dock. Android or computer: open the browser menu and choose Install app.'};
+</script></html>

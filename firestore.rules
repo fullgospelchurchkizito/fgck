@@ -1,0 +1,27 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function role() { return get(/databases/$(db)/documents/users/$(request.auth.uid)).data.role; }
+    function member() { return request.auth != null && role() in ['admin','viewer']; }
+    function admin() { return request.auth != null && role() == 'admin'; }
+    function codeOk(id, d) {
+      return (d.status in ['PAID','FINE'] && id.matches('[A-Z][A-Z0-9]{9}(_[0-9])?'))
+        || (d.status == 'SKIP' && d.amount == 0 && id.matches('SKIP-.*'))
+        || (d.status == 'OLD' && d.year < 2027 && id.matches('OLD-.*'));
+    }
+    match /users/{u} { allow read: if request.auth != null && request.auth.uid == u; }
+    match /members/{id} { allow read: if member(); allow create, update: if admin(); }
+    match /cases/{id} { allow read: if member(); allow create, update: if admin(); }
+    match /payments/{id} {
+      allow read: if member();
+      allow create: if admin() && codeOk(id, request.resource.data);
+      // no overwrites: only verify or void, unless the record is already void
+      allow update: if admin() && ((resource.data.get('void', false) == true && codeOk(id, request.resource.data)) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verified','void']));
+    }
+    match /evidence/{id} {
+      allow read: if member(); allow create: if admin();
+      match /chunks/{c} { allow read: if member(); allow create: if admin(); }
+    }
+  }
+}

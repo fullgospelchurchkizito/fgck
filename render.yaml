@@ -1,0 +1,5 @@
+services:
+  - type: web
+    name: fgc-welfare
+    runtime: static
+    staticPublishPath: ./public
