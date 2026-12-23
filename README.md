@@ -1,11 +1,11 @@
 # Fellowship welfare register
 ## Setup
 1. Firebase console: create a project, add a Web app, turn on Authentication (Email/Password) and Firestore (production mode).
-2. Firebase settings live in `public/config.js`.
+2. Firebase settings live in `config.js`.
 3. Paste `firestore.rules` into Firestore > Rules and publish.
 4. Authentication > add users. Then in Firestore create `users/<their UID>` with field `role` = `admin` or `viewer`.
-5. Push this folder to a PRIVATE GitHub repo. In Render: New > Blueprint > pick the repo.
-6. Firebase Authentication > Settings > Authorized domains: add your Render domain.
+5. GitHub: keep index.html at the top of the repo. Settings > Pages > Deploy from a branch > main, / (root).
+6. Firebase Authentication > Settings > Authorized domains: add fullgospelchurchkizito.github.io.
 
 ## Excel rules
 - Sheets: Members, Cases, Payments. Do not rename headings.
@@ -20,4 +20,4 @@ In the Firestore console add `void: true` to that payment, then enter it again.
 Never commit real names, phone numbers or statements to GitHub.
 
 ## Install
-Open the Render link and tap **Install app**. Records need internet.
+Open the site link and tap **Install app**. Records need internet.
