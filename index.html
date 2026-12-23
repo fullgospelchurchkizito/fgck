@@ -30,12 +30,12 @@ tr:hover td{background:#f3f1ff}.ok{color:#12663a}td.owe{background:#fde7e5;color
 <div class="hero"><img src="logo.svg" alt="Full Gospel Churches of Kenya, Mwihoko Kizito"><form id="login"><h1>Welfare register</h1><p>Sign in to view fellowship records</p><input id="email" type="email" placeholder="Email" required><input id="pw" type="password" placeholder="Password" required><button>Sign in</button></form></div>
 <div id="app" hidden>
 <section>Year <select id="year"></select> Fellowship <select id="group"></select> <button id="export">Export to Excel</button> <button id="out">Sign out</button>
-<p id="totals"></p><div class="scroll"><table id="register"></table></div>
+<p id="totals"></p><p class="admin2">Required deposit (KES) <input id="required" type="number" min="0"> Click a red cell to pay it from the deposit. Click a deposit balance to correct it.</p><div class="scroll"><table id="register"></table></div>
 <h2>Pledges</h2><div class="scroll"><table id="pledges"></table></div><p>A number means paid. ✔ means the code appears on a statement. Red means not paid.</p></section>
 <div class="admin">
 <section><h2>Upload Excel</h2><button id="template">Download template</button><input id="excel" type="file" accept=".xlsx"></section>
 <section><h2>Add a welfare case</h2><form id="caseForm"><input name="code" placeholder="Code, e.g. C001" pattern="[A-Za-z0-9]+" required><input name="who" placeholder="Beneficiary or family" required><select name="type"><option>Burial</option><option>Wedding</option><option>Medical</option><option>School fees</option><option>Child dedication</option><option>Emergency</option><option>Thanksgiving</option><option>Church project</option><option>Other</option></select><input name="date" type="date" required><input name="amount" type="number" min="0" placeholder="Per member (0 = pledges)" required><button>Save case</button></form></section>
-<section><h2>Record a payment</h2><form id="payForm"><select name="phone" id="mSel"></select><select name="code" id="cSel"></select><select name="status"><option>PAID</option><option>SKIP</option><option>FINE</option><option>OLD</option></select><input name="amount" type="number" min="0" placeholder="Amount"><input name="ref" placeholder="M-Pesa code (required)" maxlength="12"><button>Save payment</button></form></section>
+<section><h2>Record a payment</h2><form id="payForm"><select name="phone" id="mSel"></select><select name="code" id="cSel"></select><select name="status"><option>PAID</option><option>SKIP</option><option>FINE</option><option>OLD</option><option>DEPOSIT</option><option>TOPUP</option></select><input name="amount" type="number" min="0" placeholder="Amount"><input name="ref" placeholder="M-Pesa code (required)" maxlength="12"><button>Save payment</button></form></section>
 <section><h2>Statements (evidence)</h2><input id="evidence" type="file" accept=".pdf,.csv,.xlsx,.jpg,.jpeg,.png">
 <p>CSV and Excel statements are matched automatically. For a PDF, upload it, then paste its text below.</p>
 <textarea id="paste" rows="4" style="width:100%"></textarea><button id="match">Match pasted text</button></section>
@@ -50,7 +50,7 @@ import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from "htt
 import {getFirestore,collection,doc,getDoc,getDocs,setDoc,updateDoc,query,where,orderBy,Bytes,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 const fb=initializeApp(firebaseConfig);
 const auth=getAuth(fb),db=getFirestore(fb),$=id=>document.getElementById(id);
-let members=[],cases=[],pays=[],pledges=[],admin=false;
+let members=[],cases=[],pays=[],pledges=[],deps=[],required=500,admin=false;
 const say=t=>$('msg').textContent=t;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const phone=p=>{let d=String(p??'').replace(/\D/g,'').replace(/^254/,'0');if(d.length==9)d='0'+d;return /^0\d{9}$/.test(d)?d:null};
@@ -73,6 +73,9 @@ async function load(){
  const y=+$('year').value;
  [members,cases,pays,pledges]=await Promise.all([all('members'),all('cases',where('year','==',y)),all('payments',where('year','==',y)),all('pledges',where('year','==',y))]);
  members.sort((a,b)=>a.name.localeCompare(b.name));cases.sort((a,b)=>a.date.localeCompare(b.date));
+ deps=await all('payments',where('status','in',['DEPOSIT','TOPUP']));
+ required=(await getDoc(doc(db,'settings','welfare'))).data()?.required??500;$('required').value=required;
+ document.querySelector('.admin2').hidden=!admin;
  const g=$('group').value;
  $('group').innerHTML='<option value="">All</option>'+[...new Set(members.map(m=>m.fellowship))].sort().map(f=>`<option>${esc(f)}</option>`).join('');
  $('group').value=g;
@@ -84,6 +87,7 @@ async function load(){
   const li=document.createElement('li'),b=document.createElement('button');
   b.textContent='Download';b.onclick=()=>download(f);li.append(f.name+' ',b);$('files').append(li)}
 }
+const balance=(m,list)=>list.filter(x=>!x.void&&x.phone==m.id).reduce((s,x)=>s+(x.status=='TOPUP'?x.amount:-x.amount),m.deposit||0);
 function rows(){
  const due=cases.filter(c=>c.amount>0);
  return members.filter(m=>!$('group').value||m.fellowship==$('group').value).map(m=>{
@@ -91,26 +95,37 @@ function rows(){
   const cells=due.map(c=>{
    const p=pays.filter(x=>!x.void&&x.phone==m.id&&x.code==c.code);
    if(p.some(x=>x.status=='SKIP'))return 'SKIP';
-   const got=p.filter(x=>x.status=='PAID'||x.status=='OLD').reduce((s,x)=>s+x.amount,0);
+   const got=p.filter(x=>['PAID','OLD','DEPOSIT'].includes(x.status)).reduce((s,x)=>s+x.amount,0);
    const fine=p.filter(x=>x.status=='FINE').reduce((s,x)=>s+x.amount,0);
    paid+=got;
    if(m.joined&&c.date<m.joined&&!got)return '-';
    owed+=Math.max(0,c.amount-got);
    const v=p.some(x=>x.verified)?' ✔':'';
-   return (got?got+v+' '+p.filter(x=>x.status!='FINE').map(x=>x.status=='OLD'?'BOOK':x.id).join(', '):'OWES')+(fine?' (fine '+fine+')':'')});
-  return {m,cells,paid,owed}})}
+   const how=p.filter(x=>x.status!='FINE').map(x=>x.status=='OLD'?'BOOK':x.status=='DEPOSIT'?'DEPOSIT':x.id).join(', ');
+   return (got<c.amount?'OWES '+(c.amount-got)+(got?' (paid '+got+' '+how+')':''):got+v+' '+how)+(fine?' (fine '+fine+')':'')});
+  const dep=balance(m,deps);
+  return {m,cells,paid,owed,dep,short:Math.max(0,required-dep)}})}
 function render(){
  const r=rows();
- $('register').innerHTML='<tr><th>Name</th><th>Fellowship</th>'+cases.filter(c=>c.amount>0).map(c=>`<th>${esc((c.type||'')+': '+c.who)}<br>${c.date}</th>`).join('')+'<th>Paid</th><th>Owes</th></tr>'+
-  r.map(x=>`<tr><td>${esc(x.m.name)}</td><td>${esc(x.m.fellowship)}</td>`+x.cells.map(c=>`<td class="${c.startsWith('OWES')?'owe':'ok'}">${c}</td>`).join('')+`<td>${x.paid}</td><td>${x.owed}</td></tr>`).join('');
+ $('register').innerHTML='<tr><th>Name</th><th>Fellowship</th>'+cases.filter(c=>c.amount>0).map(c=>`<th>${esc((c.type||'')+': '+c.who)}<br>${c.date}</th>`).join('')+'<th>Paid</th><th>Owes</th><th>Deposit balance</th><th>Unpaid deposit</th></tr>'+
+  r.map(x=>`<tr><td>${esc(x.m.name)}</td><td>${esc(x.m.fellowship)}</td>`+x.cells.map((c,i)=>`<td class="${c.startsWith('OWES')?'owe':'ok'}" data-m="${x.m.id}" data-c="${i}">${c}</td>`).join('')+`<td>${x.paid}</td><td>${x.owed}</td><td data-d="${x.m.id}">${x.dep}</td><td class="${x.short?'owe':'ok'}">${x.short}</td></tr>`).join('');
  $('totals').textContent=`${r.length} members. Collected KES ${r.reduce((s,x)=>s+x.paid,0)}. Outstanding KES ${r.reduce((s,x)=>s+x.owed,0)}.`;
  $('pledges').innerHTML='<tr><th>Event</th><th>Name</th><th>Pledged</th><th>Paid</th><th>Balance</th></tr>'+pledgeRows().map(a=>'<tr>'+a.map(v=>`<td>${esc(v)}</td>`).join('')+'</tr>').join('')}
 function pledgeRows(){return pledges.map(g=>{const got=g.book+pays.filter(x=>!x.void&&x.phone=='PL:'+g.id&&x.status!='FINE').reduce((s,x)=>s+x.amount,0);
  return [cases.find(c=>c.code==g.code)?.who||g.code,g.name,g.pledge,got,Math.max(0,g.pledge-got)]})}
+$('register').onclick=async e=>{if(!admin)return;const t=e.target.closest('td');if(!t)return;try{
+ if(t.dataset.d){const m=members.find(m=>m.id==t.dataset.d),now=balance(m,deps),v=prompt('Correct deposit balance for '+m.name,now);
+  if(v===null||v.trim()===''||!(+v>=0))return;await updateDoc(doc(db,'members',m.id),{deposit:(m.deposit||0)+(+v-now)});await load()}
+ else if(t.classList.contains('owe')&&t.dataset.m){const m=members.find(m=>m.id==t.dataset.m),c=cases.filter(c=>c.amount>0)[t.dataset.c],bal=balance(m,deps);
+  if(bal<=0)return say(m.name+' has no deposit left');
+  const v=prompt(`Use deposit for ${m.name}, ${c.who}. Amount (balance ${bal}):`,Math.min(bal,parseInt(t.textContent.slice(5))));
+  if(!v)return;await savePay({year:c.year,phone:m.id,code:c.code,status:'DEPOSIT',amount:v,datePaid:new Date()});await load()}
+}catch(x){say(x.message)}};
+$('required').onchange=async e=>{try{await setDoc(doc(db,'settings','welfare'),{required:+e.target.value||0});await load()}catch(x){say(x.message)}};
 $('year').onchange=load;$('group').onchange=render;
 
 function book(sheets,name){const wb=XLSX.utils.book_new();for(const [n,a] of sheets)XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(a),n);XLSX.writeFile(wb,name)}
-$('export').onclick=()=>book([['Register',[['Name','Phone','Fellowship',...cases.filter(c=>c.amount>0).map(c=>c.who+' '+c.date),'Paid','Owes'],...rows().map(x=>[x.m.name,x.m.id,x.m.fellowship,...x.cells,x.paid,x.owed])]],['Pledges',[['Event','Name','Pledged','Paid','Balance'],...pledgeRows()]]],`welfare-${$('year').value}.xlsx`);
+$('export').onclick=()=>book([['Register',[['Name','Phone','Fellowship',...cases.filter(c=>c.amount>0).map(c=>c.who+' '+c.date),'Paid','Owes','Deposit balance','Unpaid deposit'],...rows().map(x=>[x.m.name,x.m.id,x.m.fellowship,...x.cells,x.paid,x.owed,x.dep,x.short])]],['Pledges',[['Event','Name','Pledged','Paid','Balance'],...pledgeRows()]]],`welfare-${$('year').value}.xlsx`);
 $('template').onclick=()=>book([['Members',[['Name','Phone','Fellowship','Deposit','Joined']]],['Cases',[['Code','Beneficiary','Date','Amount','Type']]],['Pledges',[['Year','Code','Name','Pledge','PaidInBook']]],['Payments',[['Year','Phone','Code','Status','Amount','Ref','DatePaid']]]],'welfare-template.xlsx');
 
 const saveMember=r=>{const p=phone(r.Phone);if(!p||!r.Name||!r.Fellowship)throw Error('needs Name, valid Phone and Fellowship');
@@ -128,10 +143,13 @@ async function savePay(x){
  if(String(x.phone).startsWith('PL:')){const g=(await getDoc(doc(db,'pledges',x.phone.slice(3)))).data();if(!g)throw Error('unknown pledge');p=x.phone;code=g.code;year=g.year}
  const status=String(x.status||'PAID').toUpperCase(),amount=status=='SKIP'?0:+x.amount;
  if(!p||(!p.startsWith('PL:')&&!(await getDoc(doc(db,'members',p))).exists()))throw Error('unknown member phone');
- if(!(await getDoc(doc(db,'cases',year+'-'+code))).exists())throw Error('unknown case');
- if(!['PAID','SKIP','FINE','OLD'].includes(status)||(status!='SKIP'&&!(amount>0)))throw Error('bad status or amount');
+ if((status=='DEPOSIT'||status=='TOPUP')&&p.startsWith('PL:'))throw Error('deposits are for members only');
+ if(status=='TOPUP')code='DEPOSIT';else if(!(await getDoc(doc(db,'cases',year+'-'+code))).exists())throw Error('unknown case');
+ if(status=='DEPOSIT'){const m=(await getDoc(doc(db,'members',p))).data();if(amount>balance({...m,id:p},await all('payments',where('status','in',['DEPOSIT','TOPUP']))))throw Error('amount is more than the deposit balance')}
+ if(!['PAID','SKIP','FINE','OLD','DEPOSIT','TOPUP'].includes(status)||(status!='SKIP'&&!(amount>0)))throw Error('bad status or amount');
  let ref=String(x.ref??'').trim().toUpperCase();
  if(status=='SKIP'||status=='OLD')ref=[status,year,code,p].join('-');
+ else if(status=='DEPOSIT')ref=['DEP',year,code,p].join('-');
  else if(!/^[A-Z][A-Z0-9]{9}(_[0-9])?$/.test(ref))throw Error('enter the 10-character M-Pesa code');
  if(status=='OLD'&&year>2026)throw Error('OLD is only for book records up to 2026');
  await setDoc(doc(db,'payments',ref),{phone:p,code,year,status,amount,datePaid:day(x.datePaid),by:auth.currentUser.uid})
@@ -149,7 +167,7 @@ $('excel').onchange=async e=>{
 // A payment is matched only when its code AND amount are on the same statement line
 async function reconcile(text){
  const all_=await all('payments'),groups={};let n=0;
- for(const p of all_)if(!p.void&&p.status!='SKIP'&&!/^OLD-/.test(p.id))(groups[p.id.split('_')[0]]??=[]).push(p);
+ for(const p of all_)if(!p.void&&p.status!='SKIP'&&!/^(OLD|DEP)-/.test(p.id))(groups[p.id.split('_')[0]]??=[]).push(p);
  const lines=text.toUpperCase().split('\n');
  for(const [ref,list] of Object.entries(groups)){
   const total=list.reduce((s,p)=>s+p.amount,0);
